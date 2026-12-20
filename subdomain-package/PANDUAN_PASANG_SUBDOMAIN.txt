@@ -1,0 +1,29 @@
+================================================================
+PANDUAN PASANG PAKET AKSES SUBDOMAIN SITAB (cPanel File Manager)
+================================================================
+Sekolah : SMPN Budi Luhur
+Mode    : PROXY
+Target  : (isi di config.php setelah diekstrak)
+
+LANGKAH PEMASANGAN:
+1. Buka cPanel Hosting -> menu "File Manager".
+2. Masuk ke folder root subdomain Anda (contoh: public_html/tabungan atau tabungan.domainanda.com).
+3. Klik tombol "Upload", lalu unggah file ZIP ini (SITAB_Subdomain_Hosting.zip).
+4. Kembali ke File Manager, klik kanan file ZIP -> pilih "Extract".
+   Pastikan file tersembunyi ".htaccess" ikut terekstrak (aktifkan "Show Hidden Files" di menu Settings pojok kanan atas File Manager untuk memastikan).
+5. Klik kanan "config.php" -> pilih "Edit".
+   Isi baris TARGET_APP_URL dengan alamat server aplikasi SITAB yang aktif.
+   Contoh benar : https://sitab-sekolah-xyz.run.app
+   Contoh salah : https://github.com/username/sitab (GitHub hanya tempat menyimpan kode!)
+6. Pastikan SSL (HTTPS / AutoSSL) aktif untuk subdomain Anda di cPanel.
+7. Uji koneksi dengan membuka:
+   https://subdomain-anda.com/?__sitab_check=1
+   Jika semua bertanda hijau ("Aktif" / "Terisi"), buka alamat subdomain utama Anda:
+   https://subdomain-anda.com
+
+CATATAN PENTING:
+- Dengan mode PROXY, URL di browser tetap memakai nama subdomain Anda sendiri.
+- Semua penyimpanan data tetap berjalan di server utama TARGET_APP_URL.
+- Jika hosting menonaktifkan PHP cURL, ubah ACCESS_MODE di config.php menjadi 'IFRAME' atau 'REDIRECT'.
+- Jika Anda menggunakan fitur tautan laporan PDF WhatsApp, atur juga variabel lingkungan APP_URL di server utama ke alamat subdomain Anda agar tautan PDF ikut memakai subdomain.
+- Jangan lupa hapus file SITAB_Subdomain_Hosting.zip dari File Manager setelah selesai diekstrak demi kerapian.

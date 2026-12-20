@@ -1,0 +1,712 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Global Security Primitives ----------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'd.gener154@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isActiveStaffDoc() {
+      return exists(/databases/$(database)/documents/staff/$(request.auth.uid))
+        && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.status == 'AKTIF';
+    }
+
+    function isStaff() {
+      return isAdmin() || (isVerified() && isActiveStaffDoc());
+    }
+
+    function hasActiveParentLink() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/parentLinks/$(request.auth.uid))
+        && get(/databases/$(database)/documents/parentLinks/$(request.auth.uid)).data.status == 'AKTIF';
+    }
+
+    function isParentOfStudent(idSiswa) {
+      return hasActiveParentLink()
+        && idSiswa is string
+        && (idSiswa in get(/databases/$(database)/documents/parentLinks/$(request.auth.uid)).data.studentIds);
+    }
+
+    function optStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function optNum(data, field) {
+      return !(field in data) || (data[field] is number);
+    }
+
+    function optBool(data, field) {
+      return !(field in data) || (data[field] is bool);
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+    function isValidPublicBranding(data) {
+      return data.keys().hasAll(['namaSekolah', 'kota', 'initialized', 'updatedAt'])
+        && data.keys().hasOnly([
+          'namaSekolah', 'kota', 'logoUrl', 'backgroundUrl',
+          'studentLoginMode', 'version', 'initialized', 'updatedAt'
+        ])
+        && data.namaSekolah is string && data.namaSekolah.size() >= 1 && data.namaSekolah.size() <= 150
+        && data.kota is string && data.kota.size() <= 100
+        && optStr(data, 'logoUrl', 1000)
+        && optStr(data, 'backgroundUrl', 1000)
+        && (!( 'studentLoginMode' in data) || data.studentLoginMode in ['NIS', 'NISN'])
+        && optStr(data, 'version', 30)
+        && data.initialized is bool
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['email', 'nama', 'createdAt'])
+        && data.keys().hasOnly(['email', 'nama', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 150
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidStaffRecord(data) {
+      return data.keys().hasAll(['email', 'nama', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'nama', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 150
+        && data.role in ['ADMIN', 'BENDAHARA']
+        && data.status in ['AKTIF', 'NONAKTIF']
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidParentLink(data) {
+      return data.keys().hasAll(['email', 'nama', 'status', 'studentIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'nama', 'status', 'studentIds', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 150
+        && data.status in ['AKTIF', 'NONAKTIF']
+        && data.studentIds is list && data.studentIds.size() <= 20
+        && (data.studentIds.size() == 0 || data.studentIds[0] is string)
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['namaSekolah', 'nominalWajibDefault', 'frekuensiWajib', 'timezone', 'updatedAt'])
+        && data.keys().hasOnly([
+          'namaSekolah', 'npsn', 'alamatSekolah', 'kota', 'noTelepon', 'emailSekolah',
+          'namaKepalaSekolah', 'nipKepalaSekolah', 'namaBendahara', 'tempatCetak',
+          'modeTanggalCetak', 'tanggalCetakManual', 'logoUrl', 'backgroundUrl',
+          'footerStruk', 'nominalWajibDefault', 'frekuensiWajib', 'tanggalMulaiPeriode',
+          'timezone', 'studentLoginMode', 'gasWebAppUrl', 'spreadsheetId',
+          'driveRootFolderId', 'driveFolderMap', 'updatedAt'
+        ])
+        && data.namaSekolah is string && data.namaSekolah.size() >= 1 && data.namaSekolah.size() <= 150
+        && optStr(data, 'npsn', 40)
+        && optStr(data, 'alamatSekolah', 300)
+        && optStr(data, 'kota', 100)
+        && optStr(data, 'noTelepon', 40)
+        && optStr(data, 'emailSekolah', 150)
+        && optStr(data, 'namaKepalaSekolah', 150)
+        && optStr(data, 'nipKepalaSekolah', 60)
+        && optStr(data, 'namaBendahara', 150)
+        && optStr(data, 'tempatCetak', 120)
+        && (!('modeTanggalCetak' in data) || data.modeTanggalCetak in ['OTOMATIS', 'MANUAL'])
+        && optStr(data, 'tanggalCetakManual', 30)
+        && optStr(data, 'logoUrl', 150000)
+        && optStr(data, 'backgroundUrl', 150000)
+        && optStr(data, 'footerStruk', 300)
+        && data.nominalWajibDefault is number && data.nominalWajibDefault >= 0 && data.nominalWajibDefault <= 1000000000
+        && data.frekuensiWajib in ['HARIAN', 'MINGGUAN', 'BULANAN']
+        && optStr(data, 'tanggalMulaiPeriode', 20)
+        && data.timezone is string && data.timezone.size() <= 50
+        && (!('studentLoginMode' in data) || data.studentLoginMode in ['NIS', 'NISN'])
+        && optStr(data, 'gasWebAppUrl', 300)
+        && optStr(data, 'spreadsheetId', 150)
+        && optStr(data, 'driveRootFolderId', 150)
+        && (!('driveFolderMap' in data) || data.driveFolderMap is map)
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidSeedMeta(data) {
+      return data.keys().hasAll(['seeded', 'seededBy', 'seededAt'])
+        && data.keys().hasOnly(['seeded', 'seededBy', 'seededAt'])
+        && data.seeded is bool
+        && data.seededBy is string && data.seededBy.size() <= 128
+        && data.seededAt is string && data.seededAt.size() <= 40;
+    }
+
+    function isValidSiswa(data) {
+      return data.keys().hasAll(['idSiswa', 'nis', 'namaLengkap', 'jenisKelamin', 'idKelas', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'idSiswa', 'nis', 'nisn', 'namaLengkap', 'jenisKelamin', 'idKelas',
+          'status', 'namaOrangTua', 'noTelpOrangTua', 'fotoUrl', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.idSiswa)
+        && data.nis is string && data.nis.size() >= 1 && data.nis.size() <= 40
+        && optStr(data, 'nisn', 40)
+        && data.namaLengkap is string && data.namaLengkap.size() >= 1 && data.namaLengkap.size() <= 150
+        && data.jenisKelamin in ['L', 'P']
+        && isValidId(data.idKelas)
+        && data.status in ['AKTIF', 'LULUS', 'PINDAH', 'NONAKTIF']
+        && optStr(data, 'namaOrangTua', 150)
+        && optStr(data, 'noTelpOrangTua', 40)
+        && optStr(data, 'fotoUrl', 500)
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidKelas(data) {
+      return data.keys().hasAll(['idKelas', 'namaKelas', 'tahunPelajaranId', 'tingkat'])
+        && data.keys().hasOnly(['idKelas', 'namaKelas', 'waliKelas', 'tahunPelajaranId', 'tingkat'])
+        && isValidId(data.idKelas)
+        && data.namaKelas is string && data.namaKelas.size() >= 1 && data.namaKelas.size() <= 60
+        && optStr(data, 'waliKelas', 150)
+        && isValidId(data.tahunPelajaranId)
+        && data.tingkat is string && data.tingkat.size() >= 1 && data.tingkat.size() <= 20;
+    }
+
+    function isValidTahunPelajaran(data) {
+      return data.keys().hasAll(['idTahunPelajaran', 'nama', 'aktif', 'tanggalMulai', 'tanggalSelesai'])
+        && data.keys().hasOnly(['idTahunPelajaran', 'nama', 'aktif', 'tanggalMulai', 'tanggalSelesai'])
+        && isValidId(data.idTahunPelajaran)
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 60
+        && data.aktif is bool
+        && data.tanggalMulai is string && data.tanggalMulai.size() <= 20
+        && data.tanggalSelesai is string && data.tanggalSelesai.size() <= 20;
+    }
+
+    function isValidJenisTabungan(data) {
+      return data.keys().hasAll(['idJenis', 'kode', 'nama', 'nominalWajib', 'frekuensi', 'aktif'])
+        && data.keys().hasOnly(['idJenis', 'kode', 'nama', 'deskripsi', 'nominalWajib', 'frekuensi', 'aktif'])
+        && isValidId(data.idJenis)
+        && data.kode in ['WAJIB', 'REGULER']
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 100
+        && optStr(data, 'deskripsi', 300)
+        && data.nominalWajib is number && data.nominalWajib >= 0 && data.nominalWajib <= 1000000000
+        && data.frekuensi in ['HARIAN', 'MINGGUAN', 'BULANAN']
+        && data.aktif is bool;
+    }
+
+    function isValidTransaksi(data) {
+      return data.keys().hasAll([
+          'idTransaksi', 'noTransaksi', 'tanggal', 'tanggalKey', 'idSiswa',
+          'jenisTransaksi', 'jenisTabungan', 'nominal', 'status'
+        ])
+        && data.keys().hasOnly([
+          'idTransaksi', 'noTransaksi', 'tanggal', 'tanggalKey', 'idSiswa',
+          'nis', 'nisn', 'namaSiswa', 'idKelas', 'kelas', 'jenisTransaksi',
+          'jenisTabungan', 'nominal', 'saldoSebelum', 'saldoSesudah',
+          'keterangan', 'idPetugas', 'namaPetugas', 'status', 'cancelledBy',
+          'cancelledAt', 'cancelReason', 'refTransaksiId', 'clientRequestId'
+        ])
+        && isValidId(data.idTransaksi)
+        && data.noTransaksi is string && data.noTransaksi.size() >= 1 && data.noTransaksi.size() <= 40
+        && data.tanggal is string && data.tanggal.size() <= 40
+        && data.tanggalKey is string && data.tanggalKey.size() <= 16
+        && isValidId(data.idSiswa)
+        && optStr(data, 'nis', 40)
+        && optStr(data, 'nisn', 40)
+        && optStr(data, 'namaSiswa', 150)
+        && optStr(data, 'idKelas', 64)
+        && optStr(data, 'kelas', 60)
+        && data.jenisTransaksi in ['SETORAN', 'PENARIKAN', 'PENYESUAIAN']
+        && data.jenisTabungan in ['WAJIB', 'REGULER']
+        && data.nominal is number && (data.jenisTransaksi == 'PENYESUAIAN' || data.nominal > 0)
+        && optNum(data, 'saldoSebelum')
+        && optNum(data, 'saldoSesudah')
+        && optStr(data, 'keterangan', 500)
+        && optStr(data, 'idPetugas', 128)
+        && optStr(data, 'namaPetugas', 150)
+        && data.status in ['BERHASIL', 'DIBATALKAN']
+        && optStr(data, 'cancelledBy', 150)
+        && optStr(data, 'cancelledAt', 40)
+        && optStr(data, 'cancelReason', 500)
+        && optStr(data, 'refTransaksiId', 64)
+        && optStr(data, 'clientRequestId', 100);
+    }
+
+    function isValidPenarikan(data) {
+      return data.keys().hasAll([
+          'idPenarikan', 'noPengajuan', 'idSiswa', 'jenisTabungan',
+          'nominal', 'alasan', 'status', 'idPemohon'
+        ])
+        && data.keys().hasOnly([
+          'idPenarikan', 'noPengajuan', 'tanggalPengajuan', 'tanggalPengajuanKey',
+          'idSiswa', 'nis', 'namaSiswa', 'kelas', 'jenisTabungan', 'nominal',
+          'alasan', 'status', 'idPemohon', 'namaPemohon', 'idAdmin', 'namaAdmin',
+          'tanggalPersetujuan', 'catatanAdmin', 'noTransaksi', 'idTransaksi', 'clientRequestId'
+        ])
+        && isValidId(data.idPenarikan)
+        && data.noPengajuan is string && data.noPengajuan.size() <= 40
+        && optStr(data, 'tanggalPengajuan', 40)
+        && optStr(data, 'tanggalPengajuanKey', 16)
+        && isValidId(data.idSiswa)
+        && optStr(data, 'nis', 40)
+        && optStr(data, 'namaSiswa', 150)
+        && optStr(data, 'kelas', 60)
+        && data.jenisTabungan in ['WAJIB', 'REGULER']
+        && data.nominal is number && data.nominal > 0 && data.nominal <= 1000000000
+        && data.alasan is string && data.alasan.size() >= 1 && data.alasan.size() <= 500
+        && data.status in ['MENUNGGU_PERSETUJUAN', 'DISETUJUI', 'DITOLAK']
+        && data.idPemohon is string && data.idPemohon.size() <= 128
+        && optStr(data, 'namaPemohon', 150)
+        && optStr(data, 'idAdmin', 128)
+        && optStr(data, 'namaAdmin', 150)
+        && optStr(data, 'tanggalPersetujuan', 40)
+        && optStr(data, 'catatanAdmin', 500)
+        && optStr(data, 'noTransaksi', 40)
+        && optStr(data, 'idTransaksi', 64)
+        && optStr(data, 'clientRequestId', 100);
+    }
+
+    function isValidSaldo(data) {
+      return data.keys().hasAll(['idSiswa', 'saldoWajib', 'saldoReguler', 'totalSaldo', 'updatedAt'])
+        && data.keys().hasOnly([
+          'idSiswa', 'saldoWajib', 'saldoReguler', 'totalSaldo',
+          'totalSetoranWajib', 'totalPenarikanWajib', 'totalPenyesuaianWajib',
+          'totalSetoranReguler', 'totalPenarikanReguler', 'totalPenyesuaianReguler',
+          'updatedAt'
+        ])
+        && isValidId(data.idSiswa)
+        && data.saldoWajib is number
+        && data.saldoReguler is number
+        && data.totalSaldo is number
+        && optNum(data, 'totalSetoranWajib')
+        && optNum(data, 'totalPenarikanWajib')
+        && optNum(data, 'totalPenyesuaianWajib')
+        && optNum(data, 'totalSetoranReguler')
+        && optNum(data, 'totalPenarikanReguler')
+        && optNum(data, 'totalPenyesuaianReguler')
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidStruk(data) {
+      return data.keys().hasAll(['idStruk', 'noTransaksi', 'idTransaksi', 'cetakKe'])
+        && data.keys().hasOnly([
+          'idStruk', 'noTransaksi', 'idTransaksi', 'jenisTransaksi',
+          'jenisTabungan', 'fileName', 'driveFolder', 'dibuatPada', 'dibuatOleh', 'cetakKe'
+        ])
+        && isValidId(data.idStruk)
+        && data.noTransaksi is string && data.noTransaksi.size() <= 40
+        && isValidId(data.idTransaksi)
+        && (!('jenisTransaksi' in data) || data.jenisTransaksi in ['SETORAN', 'PENARIKAN', 'PENYESUAIAN'])
+        && (!('jenisTabungan' in data) || data.jenisTabungan in ['WAJIB', 'REGULER'])
+        && optStr(data, 'fileName', 150)
+        && optStr(data, 'driveFolder', 200)
+        && optStr(data, 'dibuatPada', 40)
+        && optStr(data, 'dibuatOleh', 150)
+        && data.cetakKe is number && data.cetakKe >= 0;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['idAudit', 'waktu', 'idUser', 'aksi', 'modul', 'status'])
+        && data.keys().hasOnly([
+          'idAudit', 'waktu', 'idUser', 'username', 'role',
+          'aksi', 'modul', 'targetId', 'detail', 'status'
+        ])
+        && isValidId(data.idAudit)
+        && data.waktu is string && data.waktu.size() <= 40
+        && data.idUser is string && data.idUser.size() <= 128
+        && optStr(data, 'username', 150)
+        && optStr(data, 'role', 40)
+        && data.aksi is string && data.aksi.size() <= 100
+        && data.modul is string && data.modul.size() <= 60
+        && optStr(data, 'targetId', 128)
+        && optStr(data, 'detail', 800)
+        && data.status in ['BERHASIL', 'DITOLAK', 'GAGAL'];
+    }
+
+    function isValidAppUser(data) {
+      return data.keys().hasAll(['idUser', 'username', 'nama', 'role', 'status'])
+        && data.keys().hasOnly([
+          'idUser', 'username', 'nama', 'role', 'status', 'studentIds',
+          'phone', 'createdAt', 'updatedAt', 'passwordClaimed'
+        ])
+        && isValidId(data.idUser)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 150
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 150
+        && data.role in ['ADMIN', 'BENDAHARA', 'SISWA']
+        && data.status in ['AKTIF', 'NONAKTIF']
+        && (!('studentIds' in data) || (data.studentIds is list && data.studentIds.size() <= 20 && (data.studentIds.size() == 0 || data.studentIds[0] is string)))
+        && optStr(data, 'phone', 40)
+        && optStr(data, 'createdAt', 40)
+        && optStr(data, 'updatedAt', 40)
+        && optBool(data, 'passwordClaimed');
+    }
+
+    function isValidTarifSpp(data) {
+      return data.keys().hasAll(['idTarif', 'idKelas', 'nominal', 'aktif'])
+        && data.keys().hasOnly([
+          'idTarif', 'idKelas', 'namaKelas', 'tahunPelajaranId', 'tahunPelajaran',
+          'nominal', 'aktif', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.idTarif)
+        && isValidId(data.idKelas)
+        && optStr(data, 'namaKelas', 60)
+        && optStr(data, 'tahunPelajaranId', 64)
+        && optStr(data, 'tahunPelajaran', 60)
+        && data.nominal is number && data.nominal >= 0 && data.nominal <= 100000000
+        && data.aktif is bool
+        && optStr(data, 'createdAt', 40)
+        && optStr(data, 'updatedAt', 40);
+    }
+
+    function isValidPeriodeSpp(data) {
+      return data.keys().hasAll(['idPeriode', 'periodeKey', 'label', 'aktif'])
+        && data.keys().hasOnly([
+          'idPeriode', 'tahunPelajaranId', 'tahunPelajaran', 'bulan', 'tahun',
+          'periodeKey', 'label', 'tanggalJatuhTempo', 'aktif', 'createdAt'
+        ])
+        && isValidId(data.idPeriode)
+        && optStr(data, 'tahunPelajaranId', 64)
+        && optStr(data, 'tahunPelajaran', 60)
+        && optNum(data, 'bulan')
+        && optNum(data, 'tahun')
+        && data.periodeKey is string && data.periodeKey.size() <= 16
+        && data.label is string && data.label.size() <= 60
+        && optStr(data, 'tanggalJatuhTempo', 20)
+        && data.aktif is bool
+        && optStr(data, 'createdAt', 40);
+    }
+
+    function isValidKeringananSpp(data) {
+      return data.keys().hasAll(['idKeringanan', 'idSiswa', 'tipe', 'nilai', 'aktif'])
+        && data.keys().hasOnly([
+          'idKeringanan', 'idSiswa', 'nis', 'namaSiswa', 'tipe', 'nilai',
+          'berlakuMulai', 'berlakuSampai', 'alasan', 'aktif', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.idKeringanan)
+        && isValidId(data.idSiswa)
+        && optStr(data, 'nis', 40)
+        && optStr(data, 'namaSiswa', 150)
+        && data.tipe in ['NOMINAL', 'PERSEN', 'BEBAS']
+        && data.nilai is number && data.nilai >= 0
+        && optStr(data, 'berlakuMulai', 16)
+        && optStr(data, 'berlakuSampai', 16)
+        && optStr(data, 'alasan', 300)
+        && data.aktif is bool
+        && optStr(data, 'createdAt', 40)
+        && optStr(data, 'updatedAt', 40);
+    }
+
+    function isValidTagihanSpp(data) {
+      return data.keys().hasAll(['idTagihan', 'idSiswa', 'periodeKey', 'nominalTagihan', 'sisaTagihan', 'status'])
+        && data.keys().hasOnly([
+          'idTagihan', 'idSiswa', 'nis', 'namaSiswa', 'idKelas', 'kelas',
+          'tahunPelajaranId', 'tahunPelajaran', 'periodeKey', 'bulanLabel',
+          'tanggalJatuhTempo', 'nominalAwal', 'potongan', 'nominalTagihan',
+          'totalDibayar', 'sisaTagihan', 'status', 'aktif', 'keteranganKeringanan',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.idTagihan)
+        && isValidId(data.idSiswa)
+        && optStr(data, 'nis', 40)
+        && optStr(data, 'namaSiswa', 150)
+        && optStr(data, 'idKelas', 64)
+        && optStr(data, 'kelas', 60)
+        && optStr(data, 'tahunPelajaranId', 64)
+        && optStr(data, 'tahunPelajaran', 60)
+        && data.periodeKey is string && data.periodeKey.size() <= 16
+        && optStr(data, 'bulanLabel', 60)
+        && optStr(data, 'tanggalJatuhTempo', 20)
+        && optNum(data, 'nominalAwal')
+        && optNum(data, 'potongan')
+        && data.nominalTagihan is number && data.nominalTagihan >= 0
+        && optNum(data, 'totalDibayar')
+        && data.sisaTagihan is number && data.sisaTagihan >= 0
+        && data.status in ['BELUM_BAYAR', 'CICILAN', 'LUNAS', 'DIBEBASKAN']
+        && optBool(data, 'aktif')
+        && optStr(data, 'keteranganKeringanan', 300)
+        && optStr(data, 'createdAt', 40)
+        && optStr(data, 'updatedAt', 40);
+    }
+
+    function isValidPembayaranSpp(data) {
+      return data.keys().hasAll(['idPembayaran', 'noBukti', 'idSiswa', 'totalNominal', 'metode', 'status'])
+        && data.keys().hasOnly([
+          'idPembayaran', 'noBukti', 'tanggal', 'tanggalKey', 'idSiswa', 'nis',
+          'namaSiswa', 'kelas', 'items', 'totalNominal', 'metode', 'keterangan',
+          'idPetugas', 'namaPetugas', 'status', 'cancelReason', 'cancelledBy',
+          'cancelledAt', 'clientRequestId'
+        ])
+        && isValidId(data.idPembayaran)
+        && data.noBukti is string && data.noBukti.size() <= 40
+        && optStr(data, 'tanggal', 40)
+        && optStr(data, 'tanggalKey', 16)
+        && isValidId(data.idSiswa)
+        && optStr(data, 'nis', 40)
+        && optStr(data, 'namaSiswa', 150)
+        && optStr(data, 'kelas', 60)
+        && (!('items' in data) || (data.items is list && data.items.size() <= 24))
+        && data.totalNominal is number && data.totalNominal > 0
+        && data.metode in ['TUNAI', 'TRANSFER']
+        && optStr(data, 'keterangan', 500)
+        && optStr(data, 'idPetugas', 128)
+        && optStr(data, 'namaPetugas', 150)
+        && data.status in ['BERHASIL', 'DIBATALKAN']
+        && optStr(data, 'cancelReason', 500)
+        && optStr(data, 'cancelledBy', 150)
+        && optStr(data, 'cancelledAt', 40)
+        && optStr(data, 'clientRequestId', 100);
+    }
+
+    function isValidWhatsappLog(data) {
+      return data.keys().hasAll(['idLog', 'idSiswa', 'status'])
+        && data.keys().hasOnly([
+          'idLog', 'idLaporan', 'idSiswa', 'nis', 'namaSiswa', 'kelas',
+          'namaOrangTua', 'nomorWhatsapp', 'nomorValid', 'jenisLaporan',
+          'bulan', 'tahun', 'periodeKey', 'periodeLabel', 'metode', 'status',
+          'pesan', 'pdfFileName', 'folderPath', 'expiresAt', 'waLink',
+          'dibuatPada', 'dibukaPada', 'terkirimPada', 'idPetugas',
+          'namaPetugas', 'catatanKonfirmasi', 'errorMessage'
+        ])
+        && isValidId(data.idLog)
+        && isValidId(data.idSiswa)
+        && optStr(data, 'idLaporan', 64)
+        && optStr(data, 'nis', 40)
+        && optStr(data, 'namaSiswa', 150)
+        && optStr(data, 'kelas', 60)
+        && optStr(data, 'namaOrangTua', 150)
+        && optStr(data, 'nomorWhatsapp', 40)
+        && optBool(data, 'nomorValid')
+        && optStr(data, 'jenisLaporan', 60)
+        && optNum(data, 'bulan')
+        && optNum(data, 'tahun')
+        && optStr(data, 'periodeKey', 16)
+        && optStr(data, 'periodeLabel', 60)
+        && optStr(data, 'metode', 30)
+        && data.status in ['BELUM_DIKIRIM', 'MENUNGGU', 'DIBUKA', 'TERKIRIM', 'GAGAL']
+        && optStr(data, 'pesan', 2000)
+        && optStr(data, 'pdfFileName', 200)
+        && optStr(data, 'folderPath', 250)
+        && optStr(data, 'expiresAt', 40)
+        && optStr(data, 'waLink', 2500)
+        && optStr(data, 'dibuatPada', 40)
+        && optStr(data, 'dibukaPada', 40)
+        && optStr(data, 'terkirimPada', 40)
+        && optStr(data, 'idPetugas', 128)
+        && optStr(data, 'namaPetugas', 150)
+        && optStr(data, 'catatanKonfirmasi', 500)
+        && optStr(data, 'errorMessage', 500);
+    }
+
+    // ---------- Public Non-PII Branding ----------
+    match /publicConfig/{docId} {
+      allow get: if isValidId(docId) && docId == 'branding';
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidId(docId) && isValidPublicBranding(incoming());
+      allow delete: if false;
+    }
+
+    // ---------- RBAC Identity Collections ----------
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isVerified() && (uid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isValidAdminRecord(incoming())
+        && ((isBootstrappedAdmin() && uid == request.auth.uid) || isAdmin());
+      allow update: if isAdmin() && isValidId(uid) && isValidAdminRecord(incoming());
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    match /staff/{uid} {
+      allow get: if isValidId(uid) && isVerified() && (uid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(uid) && isValidStaffRecord(incoming());
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /parentLinks/{uid} {
+      allow get: if isValidId(uid) && isVerified() && (uid == request.auth.uid || isStaff());
+      allow list: if isStaff();
+      allow create, update: if isAdmin() && isValidId(uid) && isValidParentLink(incoming());
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // ---------- Settings & Meta ----------
+    match /settings/{docId} {
+      allow get: if isValidId(docId) && isStaff();
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidId(docId) && isValidSettings(incoming());
+      allow delete: if false;
+    }
+
+    match /meta/{docId} {
+      allow get: if isValidId(docId) && isStaff();
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidId(docId) && isValidSeedMeta(incoming());
+      allow delete: if false;
+    }
+
+    // ---------- School User Directory (no passwords stored) ----------
+    match /appUsers/{id} {
+      allow get: if isValidId(id) && isStaff();
+      allow list: if isStaff();
+      allow create, update: if isAdmin() && isValidId(id) && isValidAppUser(incoming());
+      allow delete: if isAdmin() && isValidId(id);
+    }
+
+    // ---------- Reference Master Data ----------
+    match /tahunPelajaran/{id} {
+      allow get: if isValidId(id) && (isStaff() || hasActiveParentLink());
+      allow list: if isStaff() || hasActiveParentLink();
+      allow create, update: if isAdmin() && isValidId(id) && isValidTahunPelajaran(incoming());
+      allow delete: if isAdmin() && isValidId(id);
+    }
+
+    match /kelas/{id} {
+      allow get: if isValidId(id) && (isStaff() || hasActiveParentLink());
+      allow list: if isStaff() || hasActiveParentLink();
+      allow create, update: if isAdmin() && isValidId(id) && isValidKelas(incoming());
+      allow delete: if isAdmin() && isValidId(id);
+    }
+
+    match /jenisTabungan/{id} {
+      allow get: if isValidId(id) && (isStaff() || hasActiveParentLink());
+      allow list: if isStaff() || hasActiveParentLink();
+      allow create, update: if isAdmin() && isValidId(id) && isValidJenisTabungan(incoming());
+      allow delete: if isAdmin() && isValidId(id);
+    }
+
+    // ---------- Students (PII Isolated to Staff or Linked Parent) ----------
+    match /siswa/{id} {
+      allow get: if isValidId(id) && (isStaff() || isParentOfStudent(id));
+      allow list: if isStaff() || (hasActiveParentLink() && (existing().idSiswa in get(/databases/$(database)/documents/parentLinks/$(request.auth.uid)).data.studentIds));
+      allow create, update: if isAdmin() && isValidId(id) && isValidSiswa(incoming());
+      allow delete: if isAdmin() && isValidId(id);
+    }
+
+    // ---------- Savings Ledger ----------
+    match /transaksi/{id} {
+      allow get: if isValidId(id) && (isStaff() || isParentOfStudent(existing().idSiswa));
+      allow list: if isStaff() || (hasActiveParentLink() && (existing().idSiswa in get(/databases/$(database)/documents/parentLinks/$(request.auth.uid)).data.studentIds));
+      allow create: if isStaff() && isValidId(id) && isValidTransaksi(incoming());
+      allow update: if isAdmin() && isValidId(id) && isValidTransaksi(incoming())
+        && existing().status == 'BERHASIL'
+        && incoming().status == 'DIBATALKAN'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelledBy', 'cancelledAt', 'cancelReason']);
+      allow delete: if false;
+    }
+
+    // ---------- Withdrawal Requests (State Locked) ----------
+    match /penarikan/{id} {
+      allow get: if isValidId(id) && (isStaff() || isParentOfStudent(existing().idSiswa));
+      allow list: if isStaff() || (hasActiveParentLink() && (existing().idSiswa in get(/databases/$(database)/documents/parentLinks/$(request.auth.uid)).data.studentIds));
+      allow create: if isValidId(id) && isValidPenarikan(incoming())
+        && incoming().status == 'MENUNGGU_PERSETUJUAN'
+        && incoming().idPemohon == request.auth.uid
+        && (isStaff() || isParentOfStudent(incoming().idSiswa));
+      allow update: if isAdmin() && isValidId(id) && isValidPenarikan(incoming())
+        && existing().status == 'MENUNGGU_PERSETUJUAN'
+        && incoming().status in ['DISETUJUI', 'DITOLAK']
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'idAdmin', 'namaAdmin', 'tanggalPersetujuan', 'catatanAdmin', 'noTransaksi', 'idTransaksi'
+        ]);
+      allow delete: if false;
+    }
+
+    // ---------- Balance Cache ----------
+    match /saldo/{id} {
+      allow get: if isValidId(id) && (isStaff() || isParentOfStudent(id));
+      allow list: if isStaff() || (hasActiveParentLink() && (existing().idSiswa in get(/databases/$(database)/documents/parentLinks/$(request.auth.uid)).data.studentIds));
+      allow create, update: if isStaff() && isValidId(id) && isValidSaldo(incoming());
+      allow delete: if isAdmin() && isValidId(id);
+    }
+
+    // ---------- Receipts ----------
+    match /struk/{id} {
+      allow get: if isValidId(id) && isStaff();
+      allow list: if isStaff();
+      allow create: if isStaff() && isValidId(id) && isValidStruk(incoming());
+      allow update: if isStaff() && isValidId(id) && isValidStruk(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['cetakKe']);
+      allow delete: if false;
+    }
+
+    // ---------- Immutable Audit Log ----------
+    match /auditLog/{id} {
+      allow get: if isValidId(id) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(id) && isVerified() && isValidAuditLog(incoming())
+        && incoming().idUser == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // ---------- SPP Module (Strictly Isolated from Savings Ledger) ----------
+    match /tarifSpp/{id} {
+      allow get: if isValidId(id) && (isStaff() || hasActiveParentLink());
+      allow list: if isStaff() || hasActiveParentLink();
+      allow create, update: if isAdmin() && isValidId(id) && isValidTarifSpp(incoming());
+      allow delete: if isAdmin() && isValidId(id);
+    }
+
+    match /periodeSpp/{id} {
+      allow get: if isValidId(id) && (isStaff() || hasActiveParentLink());
+      allow list: if isStaff() || hasActiveParentLink();
+      allow create, update: if isAdmin() && isValidId(id) && isValidPeriodeSpp(incoming());
+      allow delete: if isAdmin() && isValidId(id);
+    }
+
+    match /keringananSpp/{id} {
+      allow get: if isValidId(id) && (isStaff() || isParentOfStudent(existing().idSiswa));
+      allow list: if isStaff() || (hasActiveParentLink() && (existing().idSiswa in get(/databases/$(database)/documents/parentLinks/$(request.auth.uid)).data.studentIds));
+      allow create, update: if isAdmin() && isValidId(id) && isValidKeringananSpp(incoming());
+      allow delete: if isAdmin() && isValidId(id);
+    }
+
+    match /tagihanSpp/{id} {
+      allow get: if isValidId(id) && (isStaff() || isParentOfStudent(existing().idSiswa));
+      allow list: if isStaff() || (hasActiveParentLink() && (existing().idSiswa in get(/databases/$(database)/documents/parentLinks/$(request.auth.uid)).data.studentIds));
+      allow create, update: if isStaff() && isValidId(id) && isValidTagihanSpp(incoming());
+      allow delete: if isAdmin() && isValidId(id);
+    }
+
+    match /pembayaranSpp/{id} {
+      allow get: if isValidId(id) && (isStaff() || isParentOfStudent(existing().idSiswa));
+      allow list: if isStaff() || (hasActiveParentLink() && (existing().idSiswa in get(/databases/$(database)/documents/parentLinks/$(request.auth.uid)).data.studentIds));
+      allow create: if isStaff() && isValidId(id) && isValidPembayaranSpp(incoming());
+      allow update: if isAdmin() && isValidId(id) && isValidPembayaranSpp(incoming())
+        && existing().status == 'BERHASIL'
+        && incoming().status == 'DIBATALKAN'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelReason', 'cancelledBy', 'cancelledAt']);
+      allow delete: if false;
+    }
+
+    // ---------- WhatsApp Logs ----------
+    match /whatsappLogs/{id} {
+      allow get: if isValidId(id) && isStaff();
+      allow list: if isStaff();
+      allow create, update: if isStaff() && isValidId(id) && isValidWhatsappLog(incoming());
+      allow delete: if isAdmin() && isValidId(id);
+    }
+  }
+}

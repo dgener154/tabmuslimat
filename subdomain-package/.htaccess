@@ -1,0 +1,38 @@
+# SITAB — Konfigurasi Apache / LiteSpeed untuk cPanel Subdomain
+DirectoryIndex index.php index.html
+Options -Indexes
+
+# Lindungi file konfigurasi & panduan agar tidak bisa dibuka langsung dari browser
+<FilesMatch "^(config\.php|PANDUAN_PASANG_SUBDOMAIN\.txt|README\.md)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<IfModule mod_setenvif.c>
+  SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Opsional: aktifkan baris berikut jika ingin memaksa HTTPS otomatis
+  # RewriteCond %{HTTPS} !=on
+  # RewriteCond %{HTTP:X-Forwarded-Proto} !https
+  # RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+
+  # Teruskan header Authorization ke PHP (penting untuk login Bearer token SITAB)
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule ^ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+  # Biarkan file robots.txt diakses langsung
+  RewriteRule ^robots\.txt$ - [L]
+
+  # Arahkan seluruh permintaan (halaman, /api/*, /assets/*, dll.) ke gateway index.php
+  RewriteCond %{REQUEST_FILENAME} !index\.php$
+  RewriteRule ^ index.php [QSA,L]
+</IfModule>

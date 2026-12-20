@@ -1,0 +1,367 @@
+{
+  "entities": {
+    "PublicBranding": {
+      "title": "PublicBranding",
+      "description": "Public non-PII school branding shown on the login screen.",
+      "type": "object",
+      "properties": {
+        "namaSekolah": { "type": "string", "maxLength": 150 },
+        "kota": { "type": "string", "maxLength": 100 },
+        "logoUrl": { "type": "string", "maxLength": 1000 },
+        "backgroundUrl": { "type": "string", "maxLength": 1000 },
+        "studentLoginMode": { "type": "string", "enum": ["NIS", "NISN"] },
+        "version": { "type": "string", "maxLength": 30 },
+        "initialized": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["namaSekolah", "kota", "initialized", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin account marker keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "nama": { "type": "string", "maxLength": 150 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "nama", "createdAt"]
+    },
+    "StaffRecord": {
+      "title": "StaffRecord",
+      "description": "Authorized staff role mapping (ADMIN or BENDAHARA) keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "nama": { "type": "string", "maxLength": 150 },
+        "role": { "type": "string", "enum": ["ADMIN", "BENDAHARA"] },
+        "status": { "type": "string", "enum": ["AKTIF", "NONAKTIF"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "nama", "role", "status", "createdAt", "updatedAt"]
+    },
+    "ParentLinkRecord": {
+      "title": "ParentLinkRecord",
+      "description": "Parent/student Google account link to one or more student IDs.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "nama": { "type": "string", "maxLength": 150 },
+        "status": { "type": "string", "enum": ["AKTIF", "NONAKTIF"] },
+        "studentIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "nama", "status", "studentIds", "createdAt", "updatedAt"]
+    },
+    "SchoolSettings": {
+      "title": "SchoolSettings",
+      "description": "School configuration and receipt/report settings (staff readable, admin writable).",
+      "type": "object",
+      "properties": {
+        "namaSekolah": { "type": "string", "maxLength": 150 },
+        "npsn": { "type": "string", "maxLength": 40 },
+        "alamatSekolah": { "type": "string", "maxLength": 300 },
+        "kota": { "type": "string", "maxLength": 100 },
+        "noTelepon": { "type": "string", "maxLength": 40 },
+        "emailSekolah": { "type": "string", "maxLength": 150 },
+        "namaKepalaSekolah": { "type": "string", "maxLength": 150 },
+        "nipKepalaSekolah": { "type": "string", "maxLength": 60 },
+        "namaBendahara": { "type": "string", "maxLength": 150 },
+        "tempatCetak": { "type": "string", "maxLength": 120 },
+        "modeTanggalCetak": { "type": "string", "enum": ["OTOMATIS", "MANUAL"] },
+        "tanggalCetakManual": { "type": "string", "maxLength": 30 },
+        "logoUrl": { "type": "string", "maxLength": 150000 },
+        "backgroundUrl": { "type": "string", "maxLength": 150000 },
+        "footerStruk": { "type": "string", "maxLength": 300 },
+        "nominalWajibDefault": { "type": "number" },
+        "frekuensiWajib": { "type": "string", "enum": ["HARIAN", "MINGGUAN", "BULANAN"] },
+        "tanggalMulaiPeriode": { "type": "string", "maxLength": 20 },
+        "timezone": { "type": "string", "maxLength": 50 },
+        "studentLoginMode": { "type": "string", "enum": ["NIS", "NISN"] },
+        "gasWebAppUrl": { "type": "string", "maxLength": 300 },
+        "spreadsheetId": { "type": "string", "maxLength": 150 },
+        "driveRootFolderId": { "type": "string", "maxLength": 150 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["namaSekolah", "nominalWajibDefault", "frekuensiWajib", "timezone", "updatedAt"]
+    },
+    "SeedMeta": {
+      "title": "SeedMeta",
+      "description": "One-time initialization sentinel document.",
+      "type": "object",
+      "properties": {
+        "seeded": { "type": "boolean" },
+        "seededBy": { "type": "string", "maxLength": 128 },
+        "seededAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seeded", "seededBy", "seededAt"]
+    },
+    "SiswaEntity": {
+      "title": "SiswaEntity",
+      "description": "Student master record.",
+      "type": "object",
+      "properties": {
+        "idSiswa": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "nis": { "type": "string", "maxLength": 40 },
+        "nisn": { "type": "string", "maxLength": 40 },
+        "namaLengkap": { "type": "string", "maxLength": 150 },
+        "jenisKelamin": { "type": "string", "enum": ["L", "P"] },
+        "idKelas": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["AKTIF", "LULUS", "PINDAH", "NONAKTIF"] },
+        "namaOrangTua": { "type": "string", "maxLength": 150 },
+        "noTelpOrangTua": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["idSiswa", "nis", "namaLengkap", "jenisKelamin", "idKelas", "status", "createdAt", "updatedAt"]
+    },
+    "KelasEntity": {
+      "title": "KelasEntity",
+      "description": "Class master record.",
+      "type": "object",
+      "properties": {
+        "idKelas": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "namaKelas": { "type": "string", "maxLength": 60 },
+        "waliKelas": { "type": "string", "maxLength": 150 },
+        "tahunPelajaranId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "tingkat": { "type": "string", "maxLength": 20 }
+      },
+      "required": ["idKelas", "namaKelas", "tahunPelajaranId", "tingkat"]
+    },
+    "TahunPelajaranEntity": {
+      "title": "TahunPelajaranEntity",
+      "description": "Academic year master record.",
+      "type": "object",
+      "properties": {
+        "idTahunPelajaran": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "nama": { "type": "string", "maxLength": 60 },
+        "aktif": { "type": "boolean" },
+        "tanggalMulai": { "type": "string", "maxLength": 20 },
+        "tanggalSelesai": { "type": "string", "maxLength": 20 }
+      },
+      "required": ["idTahunPelajaran", "nama", "aktif", "tanggalMulai", "tanggalSelesai"]
+    },
+    "JenisTabunganEntity": {
+      "title": "JenisTabunganEntity",
+      "description": "Savings type definition (WAJIB or REGULER).",
+      "type": "object",
+      "properties": {
+        "idJenis": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "kode": { "type": "string", "enum": ["WAJIB", "REGULER"] },
+        "nama": { "type": "string", "maxLength": 100 },
+        "deskripsi": { "type": "string", "maxLength": 300 },
+        "nominalWajib": { "type": "number" },
+        "frekuensi": { "type": "string", "enum": ["HARIAN", "MINGGUAN", "BULANAN"] },
+        "aktif": { "type": "boolean" }
+      },
+      "required": ["idJenis", "kode", "nama", "nominalWajib", "frekuensi", "aktif"]
+    },
+    "TransaksiEntity": {
+      "title": "TransaksiEntity",
+      "description": "Savings ledger transaction (WAJIB/REGULER separated).",
+      "type": "object",
+      "properties": {
+        "idTransaksi": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "noTransaksi": { "type": "string", "maxLength": 40 },
+        "tanggal": { "type": "string", "maxLength": 40 },
+        "tanggalKey": { "type": "string", "maxLength": 16 },
+        "idSiswa": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "nis": { "type": "string", "maxLength": 40 },
+        "nisn": { "type": "string", "maxLength": 40 },
+        "namaSiswa": { "type": "string", "maxLength": 150 },
+        "idKelas": { "type": "string", "maxLength": 64 },
+        "kelas": { "type": "string", "maxLength": 60 },
+        "jenisTransaksi": { "type": "string", "enum": ["SETORAN", "PENARIKAN", "PENYESUAIAN"] },
+        "jenisTabungan": { "type": "string", "enum": ["WAJIB", "REGULER"] },
+        "nominal": { "type": "number" },
+        "saldoSebelum": { "type": "number" },
+        "saldoSesudah": { "type": "number" },
+        "keterangan": { "type": "string", "maxLength": 500 },
+        "idPetugas": { "type": "string", "maxLength": 128 },
+        "namaPetugas": { "type": "string", "maxLength": 150 },
+        "status": { "type": "string", "enum": ["BERHASIL", "DIBATALKAN"] }
+      },
+      "required": ["idTransaksi", "noTransaksi", "tanggal", "tanggalKey", "idSiswa", "jenisTransaksi", "jenisTabungan", "nominal", "status"]
+    },
+    "PenarikanEntity": {
+      "title": "PenarikanEntity",
+      "description": "Withdrawal request and approval workflow record.",
+      "type": "object",
+      "properties": {
+        "idPenarikan": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "noPengajuan": { "type": "string", "maxLength": 40 },
+        "tanggalPengajuan": { "type": "string", "maxLength": 40 },
+        "tanggalPengajuanKey": { "type": "string", "maxLength": 16 },
+        "idSiswa": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "jenisTabungan": { "type": "string", "enum": ["WAJIB", "REGULER"] },
+        "nominal": { "type": "number" },
+        "alasan": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["MENUNGGU_PERSETUJUAN", "DISETUJUI", "DITOLAK"] },
+        "idPemohon": { "type": "string", "maxLength": 128 },
+        "namaPemohon": { "type": "string", "maxLength": 150 }
+      },
+      "required": ["idPenarikan", "noPengajuan", "idSiswa", "jenisTabungan", "nominal", "alasan", "status", "idPemohon"]
+    },
+    "SaldoEntity": {
+      "title": "SaldoEntity",
+      "description": "Cached savings balance per student synchronized from ledger.",
+      "type": "object",
+      "properties": {
+        "idSiswa": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "saldoWajib": { "type": "number" },
+        "saldoReguler": { "type": "number" },
+        "totalSaldo": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["idSiswa", "saldoWajib", "saldoReguler", "totalSaldo", "updatedAt"]
+    },
+    "StrukEntity": {
+      "title": "StrukEntity",
+      "description": "Receipt metadata record.",
+      "type": "object",
+      "properties": {
+        "idStruk": { "type": "string", "maxLength": 64 },
+        "noTransaksi": { "type": "string", "maxLength": 40 },
+        "idTransaksi": { "type": "string", "maxLength": 64 },
+        "cetakKe": { "type": "number" }
+      },
+      "required": ["idStruk", "noTransaksi", "idTransaksi", "cetakKe"]
+    },
+    "AuditLogEntity": {
+      "title": "AuditLogEntity",
+      "description": "Immutable operational audit log record.",
+      "type": "object",
+      "properties": {
+        "idAudit": { "type": "string", "maxLength": 64 },
+        "waktu": { "type": "string", "maxLength": 40 },
+        "idUser": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 150 },
+        "role": { "type": "string", "maxLength": 40 },
+        "aksi": { "type": "string", "maxLength": 100 },
+        "modul": { "type": "string", "maxLength": 60 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "detail": { "type": "string", "maxLength": 800 },
+        "status": { "type": "string", "enum": ["BERHASIL", "DITOLAK", "GAGAL"] }
+      },
+      "required": ["idAudit", "waktu", "idUser", "aksi", "modul", "status"]
+    },
+    "AppUserEntity": {
+      "title": "AppUserEntity",
+      "description": "School user directory entry without password hashes.",
+      "type": "object",
+      "properties": {
+        "idUser": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 150 },
+        "nama": { "type": "string", "maxLength": 150 },
+        "role": { "type": "string", "enum": ["ADMIN", "BENDAHARA", "SISWA"] },
+        "status": { "type": "string", "enum": ["AKTIF", "NONAKTIF"] },
+        "studentIds": { "type": "array" }
+      },
+      "required": ["idUser", "username", "nama", "role", "status"]
+    },
+    "TarifSppEntity": {
+      "title": "TarifSppEntity",
+      "description": "SPP tariff per class and academic year.",
+      "type": "object",
+      "properties": {
+        "idTarif": { "type": "string", "maxLength": 64 },
+        "idKelas": { "type": "string", "maxLength": 64 },
+        "tahunPelajaranId": { "type": "string", "maxLength": 64 },
+        "nominal": { "type": "number" },
+        "aktif": { "type": "boolean" }
+      },
+      "required": ["idTarif", "idKelas", "nominal", "aktif"]
+    },
+    "PeriodeSppEntity": {
+      "title": "PeriodeSppEntity",
+      "description": "SPP monthly billing period.",
+      "type": "object",
+      "properties": {
+        "idPeriode": { "type": "string", "maxLength": 64 },
+        "periodeKey": { "type": "string", "maxLength": 16 },
+        "label": { "type": "string", "maxLength": 60 },
+        "aktif": { "type": "boolean" }
+      },
+      "required": ["idPeriode", "periodeKey", "label", "aktif"]
+    },
+    "KeringananSppEntity": {
+      "title": "KeringananSppEntity",
+      "description": "SPP discount/exemption per student.",
+      "type": "object",
+      "properties": {
+        "idKeringanan": { "type": "string", "maxLength": 64 },
+        "idSiswa": { "type": "string", "maxLength": 64 },
+        "tipe": { "type": "string", "enum": ["NOMINAL", "PERSEN", "BEBAS"] },
+        "nilai": { "type": "number" },
+        "aktif": { "type": "boolean" }
+      },
+      "required": ["idKeringanan", "idSiswa", "tipe", "nilai", "aktif"]
+    },
+    "TagihanSppEntity": {
+      "title": "TagihanSppEntity",
+      "description": "SPP student monthly bill.",
+      "type": "object",
+      "properties": {
+        "idTagihan": { "type": "string", "maxLength": 64 },
+        "idSiswa": { "type": "string", "maxLength": 64 },
+        "periodeKey": { "type": "string", "maxLength": 16 },
+        "nominalTagihan": { "type": "number" },
+        "sisaTagihan": { "type": "number" },
+        "status": { "type": "string", "enum": ["BELUM_BAYAR", "CICILAN", "LUNAS", "DIBEBASKAN"] },
+        "aktif": { "type": "boolean" }
+      },
+      "required": ["idTagihan", "idSiswa", "periodeKey", "nominalTagihan", "sisaTagihan", "status"]
+    },
+    "PembayaranSppEntity": {
+      "title": "PembayaranSppEntity",
+      "description": "SPP payment transaction record.",
+      "type": "object",
+      "properties": {
+        "idPembayaran": { "type": "string", "maxLength": 64 },
+        "noBukti": { "type": "string", "maxLength": 40 },
+        "idSiswa": { "type": "string", "maxLength": 64 },
+        "totalNominal": { "type": "number" },
+        "metode": { "type": "string", "enum": ["TUNAI", "TRANSFER"] },
+        "status": { "type": "string", "enum": ["BERHASIL", "DIBATALKAN"] }
+      },
+      "required": ["idPembayaran", "noBukti", "idSiswa", "totalNominal", "metode", "status"]
+    },
+    "WhatsappLogEntity": {
+      "title": "WhatsappLogEntity",
+      "description": "WhatsApp delivery log metadata.",
+      "type": "object",
+      "properties": {
+        "idLog": { "type": "string", "maxLength": 64 },
+        "idSiswa": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["BELUM_DIKIRIM", "MENUNGGU", "DIBUKA", "TERKIRIM", "GAGAL"] }
+      },
+      "required": ["idLog", "idSiswa", "status"]
+    }
+  },
+  "firestore": {
+    "/publicConfig/{docId}": { "schema": { "$ref": "#/entities/PublicBranding" }, "description": "Non-PII school branding shown before sign-in." },
+    "/admins/{uid}": { "schema": { "$ref": "#/entities/AdminRecord" }, "description": "Trusted admin records." },
+    "/staff/{uid}": { "schema": { "$ref": "#/entities/StaffRecord" }, "description": "Authorized staff role assignments." },
+    "/parentLinks/{uid}": { "schema": { "$ref": "#/entities/ParentLinkRecord" }, "description": "Parent/student linked student IDs." },
+    "/settings/{docId}": { "schema": { "$ref": "#/entities/SchoolSettings" }, "description": "Full school configuration." },
+    "/meta/{docId}": { "schema": { "$ref": "#/entities/SeedMeta" }, "description": "Initialization sentinel documents." },
+    "/appUsers/{id}": { "schema": { "$ref": "#/entities/AppUserEntity" }, "description": "School user directory." },
+    "/tahunPelajaran/{id}": { "schema": { "$ref": "#/entities/TahunPelajaranEntity" }, "description": "Academic years." },
+    "/kelas/{id}": { "schema": { "$ref": "#/entities/KelasEntity" }, "description": "Classes." },
+    "/jenisTabungan/{id}": { "schema": { "$ref": "#/entities/JenisTabunganEntity" }, "description": "Savings types." },
+    "/siswa/{id}": { "schema": { "$ref": "#/entities/SiswaEntity" }, "description": "Students master records." },
+    "/transaksi/{id}": { "schema": { "$ref": "#/entities/TransaksiEntity" }, "description": "Savings ledger transactions." },
+    "/penarikan/{id}": { "schema": { "$ref": "#/entities/PenarikanEntity" }, "description": "Withdrawal requests." },
+    "/saldo/{id}": { "schema": { "$ref": "#/entities/SaldoEntity" }, "description": "Student balance caches." },
+    "/struk/{id}": { "schema": { "$ref": "#/entities/StrukEntity" }, "description": "Receipt records." },
+    "/auditLog/{id}": { "schema": { "$ref": "#/entities/AuditLogEntity" }, "description": "Audit logs." },
+    "/tarifSpp/{id}": { "schema": { "$ref": "#/entities/TarifSppEntity" }, "description": "SPP class tariffs." },
+    "/periodeSpp/{id}": { "schema": { "$ref": "#/entities/PeriodeSppEntity" }, "description": "SPP billing periods." },
+    "/keringananSpp/{id}": { "schema": { "$ref": "#/entities/KeringananSppEntity" }, "description": "SPP student discounts." },
+    "/tagihanSpp/{id}": { "schema": { "$ref": "#/entities/TagihanSppEntity" }, "description": "SPP student bills." },
+    "/pembayaranSpp/{id}": { "schema": { "$ref": "#/entities/PembayaranSppEntity" }, "description": "SPP payment transactions." },
+    "/whatsappLogs/{id}": { "schema": { "$ref": "#/entities/WhatsappLogEntity" }, "description": "WhatsApp delivery logs." }
+  }
+}

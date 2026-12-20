@@ -10,6 +10,7 @@ import {
   Download,
   FileCode2,
   FolderOpen,
+  Globe,
   Play,
   RefreshCw,
   ShieldCheck,
@@ -18,6 +19,11 @@ import {
 import type { AuditLogRecord, TestScenarioResult } from '../../shared/types.ts';
 import { apiFetch, downloadAuthenticatedFile } from '../lib/api.ts';
 import { formatDateTimeWIB } from '../lib/format.ts';
+import {
+  buildSubdomainPackageFiles,
+  normalizeTargetUrl,
+  type SubdomainAccessMode,
+} from '../lib/subdomainPackage.ts';
 import { TablePagination, usePagination } from './TablePagination.tsx';
 
 interface GasFile {
@@ -51,7 +57,7 @@ interface TestSuiteResponse {
 }
 
 export function SystemToolsView({ onNotify }: { onNotify: (msg: string, type?: 'success' | 'error') => void }) {
-  const [tab, setTab] = useState<'HEALTH' | 'TESTS' | 'AUDIT' | 'GAS'>('HEALTH');
+  const [tab, setTab] = useState<'HEALTH' | 'TESTS' | 'AUDIT' | 'GAS' | 'SUBDOMAIN'>('HEALTH');
   const [health, setHealth] = useState<HealthData | null>(null);
   const [logs, setLogs] = useState<AuditLogRecord[]>([]);
   const [auditModul, setAuditModul] = useState('ALL');
@@ -65,6 +71,12 @@ export function SystemToolsView({ onNotify }: { onNotify: (msg: string, type?: '
   const [pingResult, setPingResult] = useState<string>('');
   const [showGasGuide, setShowGasGuide] = useState(false);
   const [gasGuideDocs, setGasGuideDocs] = useState<Array<{ name: string; content: string }>>([]);
+
+  const [subTargetUrl, setSubTargetUrl] = useState('');
+  const [subMode, setSubMode] = useState<SubdomainAccessMode>('PROXY');
+  const [subSchoolName, setSubSchoolName] = useState('SITAB Sekolah');
+  const [subVerifySsl, setSubVerifySsl] = useState(true);
+  const [selectedSubFile, setSelectedSubFile] = useState<string>('config.php');
 
   const loadHealth = async () => {
     try {
@@ -105,6 +117,13 @@ export function SystemToolsView({ onNotify }: { onNotify: (msg: string, type?: '
     if (tab === 'HEALTH') void loadHealth();
     else if (tab === 'AUDIT') void loadAudit();
     else if (tab === 'GAS') void loadGas();
+    else if (tab === 'SUBDOMAIN') {
+      void apiFetch<{ pengaturan: { namaSekolah?: string } }>('/api/settings')
+        .then((res) => {
+          if (res.pengaturan?.namaSekolah) setSubSchoolName(res.pengaturan.namaSekolah);
+        })
+        .catch(() => {});
+    }
   }, [tab, auditModul]);
 
   const handleRebuildSaldo = async () => {
@@ -182,12 +201,44 @@ export function SystemToolsView({ onNotify }: { onNotify: (msg: string, type?: '
 
   const activeGasFile = gasFiles.find((f) => f.name === selectedGasFile) ?? gasFiles[0] ?? null;
 
+  const subPackageFiles = buildSubdomainPackageFiles({
+    targetAppUrl: subTargetUrl,
+    accessMode: subMode,
+    appTitle: `SITAB — ${subSchoolName}`,
+    schoolName: subSchoolName,
+    verifySsl: subVerifySsl,
+  });
+  const activeSubFile = subPackageFiles.find((f) => f.name === selectedSubFile) ?? subPackageFiles[0];
+  const subNormalizedTarget = normalizeTargetUrl(subTargetUrl);
+  const subIsGithubUrl = /^https?:\/\/(www\.)?github\.com(\/|$)/i.test(subNormalizedTarget);
+
+  const handleDownloadSubdomainZip = async () => {
+    try {
+      const zip = new JSZip();
+      for (const f of subPackageFiles) {
+        zip.file(f.name, f.content);
+      }
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'SITAB_Subdomain_Hosting.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      onNotify('Paket akses subdomain (SITAB_Subdomain_Hosting.zip) berhasil diunduh.', 'success');
+    } catch {
+      onNotify('Gagal mengemas file ZIP subdomain.', 'error');
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-xl font-bold text-slate-900">Audit Log, Database &amp; Paket Google Apps Script</h1>
+        <h1 className="text-xl font-bold text-slate-900">Audit Log, Database &amp; Paket Deployment</h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          Pemeriksaan integritas 12 tabel, 26 skenario pengujian sistem, backup data, serta paket ringkas 2 file (Code.gs &amp; Index.html) siap pasang untuk Google Apps Script &amp; Google Drive.
+          Pemeriksaan integritas 12 tabel, 26 skenario pengujian sistem, backup data, paket Google Apps Script, serta paket akses subdomain cPanel/File Manager.
         </p>
       </div>
 
@@ -197,6 +248,7 @@ export function SystemToolsView({ onNotify }: { onNotify: (msg: string, type?: '
           { k: 'TESTS' as const, l: 'Pengujian 26 Skenario' },
           { k: 'AUDIT' as const, l: 'Audit Log' },
           { k: 'GAS' as const, l: 'Paket Google Apps Script' },
+          { k: 'SUBDOMAIN' as const, l: 'Paket Subdomain Hosting' },
         ].map((t) => (
           <button
             key={t.k}
@@ -581,6 +633,140 @@ export function SystemToolsView({ onNotify }: { onNotify: (msg: string, type?: '
                   </pre>
                 </>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUBDOMAIN HOSTING PACKAGE */}
+      {tab === 'SUBDOMAIN' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+              <div className="space-y-1 max-w-2xl">
+                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-blue-700" />
+                  Paket Akses Subdomain Hosting (Siap Ekstrak di File Manager)
+                </h2>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Unduh paket ZIP berisi <span className="font-mono">index.php</span>, <span className="font-mono">config.php</span>, <span className="font-mono">.htaccess</span>, dan panduan instalasi untuk diunggah serta diekstrak ke folder subdomain cPanel Anda. Seluruh penyimpanan database tetap berjalan di server utama.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadSubdomainZip}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Unduh Paket Subdomain (.zip)
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  URL Server Aplikasi SITAB Aktif (TARGET_APP_URL)
+                </label>
+                <input
+                  type="url"
+                  value={subTargetUrl}
+                  onChange={(e) => setSubTargetUrl(e.target.value)}
+                  placeholder="https://sitab-sekolah.run.app"
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+                {subIsGithubUrl ? (
+                  <p className="text-[11px] text-red-700 mt-1">
+                    Link GitHub hanya menyimpan kode sumber. Isi dengan URL server aplikasi yang sedang berjalan (hasil Publish / Cloud Run / Node.js hosting).
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Boleh dikosongkan dulu lalu diisi nanti di file <span className="font-mono">config.php</span> setelah diekstrak.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Mode Akses Subdomain
+                </label>
+                <select
+                  value={subMode}
+                  onChange={(e) => setSubMode(e.target.value as SubdomainAccessMode)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="PROXY">PROXY — URL tetap di subdomain (Disarankan, butuh PHP cURL)</option>
+                  <option value="IFRAME">IFRAME — Tampilan layar penuh di dalam subdomain</option>
+                  <option value="REDIRECT">REDIRECT — Arahkan langsung ke URL server utama</option>
+                </select>
+                <label className="mt-2 inline-flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={subVerifySsl}
+                    onChange={(e) => setSubVerifySsl(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  Verifikasi sertifikat SSL server utama (disarankan tetap aktif)
+                </label>
+              </div>
+            </div>
+
+            <div className="bg-blue-50/70 border border-blue-200 rounded-lg p-4 text-xs text-slate-700 space-y-1.5">
+              <div className="font-semibold text-[#123B75]">Langkah singkat setelah mengunduh:</div>
+              <ol className="list-decimal list-inside space-y-1 leading-relaxed">
+                <li>Buka <strong>cPanel → File Manager</strong> lalu masuk ke folder subdomain Anda (mis. <span className="font-mono">public_html/tabungan</span>).</li>
+                <li>Klik <strong>Upload</strong>, unggah <span className="font-mono">SITAB_Subdomain_Hosting.zip</span>, lalu klik kanan → <strong>Extract</strong>.</li>
+                <li>Pastikan file tersembunyi <span className="font-mono">.htaccess</span> ikut terekstrak, dan isi <span className="font-mono">TARGET_APP_URL</span> di <span className="font-mono">config.php</span>.</li>
+                <li>Cek kesiapan melalui <span className="font-mono">https://subdomain-anda.com/?__sitab_check=1</span> sebelum membuka halaman utama.</li>
+              </ol>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2 h-fit">
+              <div className="px-1 text-[11px] font-semibold text-slate-500">
+                Isi Paket ZIP ({subPackageFiles.length} file)
+              </div>
+              {subPackageFiles.map((f) => {
+                const isActive = activeSubFile.name === f.name;
+                return (
+                  <button
+                    key={f.name}
+                    type="button"
+                    onClick={() => setSelectedSubFile(f.name)}
+                    className={`w-full text-left px-3 py-2 text-xs rounded-lg border transition-colors ${
+                      isActive
+                        ? 'bg-blue-50 text-[#123B75] border-blue-200 font-semibold'
+                        : 'text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="font-mono truncate">{f.name}</div>
+                    <div className="text-[10px] font-normal text-slate-500 mt-0.5 line-clamp-2">{f.description}</div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="lg:col-span-3 bg-slate-950 text-slate-100 rounded-xl overflow-hidden border border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-900 border-b border-slate-800 text-xs">
+                <span className="font-mono font-medium text-blue-300">
+                  {activeSubFile.name} · {(activeSubFile.content.length / 1024).toFixed(1)} KB
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(activeSubFile.content).then(() => {
+                      onNotify(`Isi ${activeSubFile.name} disalin ke clipboard.`, 'success');
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-[11px] text-slate-100"
+                >
+                  <Copy className="w-3 h-3" />
+                  Salin Isi
+                </button>
+              </div>
+              <pre className="p-4 text-[11px] font-mono leading-relaxed overflow-auto max-h-[500px]">
+                <code>{activeSubFile.content}</code>
+              </pre>
             </div>
           </div>
         </div>

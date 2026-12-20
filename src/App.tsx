@@ -1,20 +1,30 @@
 import { useCallback, useEffect, useState } from 'react';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
   ArrowUpRight,
   Clock,
   CreditCard,
+  Database,
   FileBarChart2,
   KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   PlusCircle,
+  RefreshCw,
   ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
 import type { SafeUser, StudentWithBalance } from '../shared/types.ts';
 import { apiFetch, setOnUnauthorized, setSessionToken } from './lib/api.ts';
+import {
+  refreshCloudDatabase,
+  runExplicitSeed,
+  setActiveCloudSession,
+} from './lib/cloudApi.ts';
+import { resolveAndHydrateSession } from './lib/cloudStore.ts';
+import { auth } from './lib/firebase.ts';
 import { labelRole } from './lib/format.ts';
 import { AuthView } from './components/AuthView.tsx';
 import { ChangePasswordModal } from './components/ChangePasswordModal.tsx';
@@ -70,6 +80,11 @@ export default function App() {
   const [user, setUser] = useState<SafeUser | null>(null);
   const [linkedStudents, setLinkedStudents] = useState<StudentWithBalance[]>([]);
   const [activeStudentId, setActiveStudentId] = useState<string | null>(null);
+  const [unregisteredAccount, setUnregisteredAccount] = useState<{ uid: string; email: string } | null>(null);
+  const [needsSeed, setNeedsSeed] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [refreshNonce, setRefreshNonce] = useState(0);
 
   const [activePage, setActivePage] = useState<PageKey>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -137,14 +152,53 @@ export default function App() {
 
   useEffect(() => {
     setOnUnauthorized(() => {
+      setActiveCloudSession(null);
       setSessionToken(null);
       setUser(null);
       setActivePage('dashboard');
-      notify('Sesi Anda telah berakhir. Silakan masuk kembali.', 'error');
     });
     void fetchAuthStatus();
-    return () => setOnUnauthorized(null);
-  }, [fetchAuthStatus, notify]);
+
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setActiveCloudSession(null);
+        setSessionToken(null);
+        setUser(null);
+        setLinkedStudents([]);
+        setActiveStudentId(null);
+        setNeedsSeed(false);
+        setBooting(false);
+        return;
+      }
+      setBooting(true);
+      setUnregisteredAccount(null);
+      try {
+        const result = await resolveAndHydrateSession(fbUser);
+        if ('unauthorized' in result) {
+          setActiveCloudSession(null);
+          setUser(null);
+          setUnregisteredAccount({ uid: result.uid, email: result.email });
+        } else {
+          setActiveCloudSession(result);
+          setSessionToken(result.uid);
+          setUser(result.user);
+          setNeedsSeed(result.role === 'ADMIN' && !result.isSeeded);
+          await refreshProfile();
+        }
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Gagal terhubung ke Firebase Firestore.', 'error');
+        setActiveCloudSession(null);
+        setUser(null);
+      } finally {
+        setBooting(false);
+      }
+    });
+
+    return () => {
+      unsub();
+      setOnUnauthorized(null);
+    };
+  }, [fetchAuthStatus, notify, refreshProfile]);
 
   const handleAuthenticated = async (_token: string, authedUser: SafeUser) => {
     setSetupRequired(false);
@@ -156,22 +210,54 @@ export default function App() {
 
   const handleLogout = async () => {
     try {
-      await apiFetch('/api/auth/logout', { method: 'POST' });
+      await signOut(auth);
     } catch {
-      // proceed clearing local memory session
+      // ignore signOut failure
     }
+    setActiveCloudSession(null);
     setSessionToken(null);
     setUser(null);
     setLinkedStudents([]);
     setActiveStudentId(null);
+    setUnregisteredAccount(null);
+    setNeedsSeed(false);
     setActivePage('dashboard');
     void fetchAuthStatus();
+  };
+
+  const handleSeedInitial = async () => {
+    setSeeding(true);
+    try {
+      await runExplicitSeed();
+      setNeedsSeed(false);
+      await refreshProfile();
+      setRefreshNonce((n) => n + 1);
+      notify('Data awal sekolah berhasil disimpan ke Firebase Firestore.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal mengisi data awal.', 'error');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const handleCloudSync = async () => {
+    setSyncing(true);
+    try {
+      await refreshCloudDatabase();
+      await refreshProfile();
+      setRefreshNonce((n) => n + 1);
+      notify('Data terbaru berhasil disinkronkan dari Cloud.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal menyinkronkan data.', 'error');
+    } finally {
+      setSyncing(false);
+    }
   };
 
   if (booting) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-500">
-        Memuat SITAB...
+        Memuat SITAB Cloud...
       </div>
     );
   }
@@ -187,6 +273,8 @@ export default function App() {
           backgroundUrl={schoolInfo.backgroundUrl ?? DEFAULT_BG}
           studentLoginMode={schoolInfo.studentLoginMode ?? 'NIS'}
           appVersion={appVersion}
+          unregisteredAccount={unregisteredAccount}
+          onSignOutUnregistered={handleLogout}
           onAuthenticated={handleAuthenticated}
         />
         <ToastStack items={toasts} onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))} />
@@ -361,6 +449,16 @@ export default function App() {
                 ))}
               </select>
             )}
+            <button
+              type="button"
+              onClick={handleCloudSync}
+              disabled={syncing}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
+              title="Sinkronkan data terbaru dari Cloud Firestore"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Sinkron</span>
+            </button>
             {(user.role === 'ADMIN' || user.role === 'BENDAHARA') && activePage !== 'deposit' && (
               <button
                 type="button"
@@ -373,7 +471,29 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-[1400px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 max-w-[1400px] w-full mx-auto" key={refreshNonce}>
+          {needsSeed && user.role === 'ADMIN' && (
+            <div className="no-print mb-5 bg-blue-50 border border-blue-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <Database className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-sm font-bold text-[#123B75]">Database Cloud Masih Kosong</div>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Klik tombol di samping untuk mengisi contoh data awal sekolah (kelas, siswa, tabungan &amp; SPP) satu kali ke Firebase Firestore, atau langsung tambah data Anda sendiri melalui Data Master.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleSeedInitial}
+                disabled={seeding}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                {seeding ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Database className="w-3.5 h-3.5" />}
+                {seeding ? 'Mengisi...' : 'Isi Data Awal (Sekali Saja)'}
+              </button>
+            </div>
+          )}
           {activePage === 'dashboard' && (
             <DashboardView
               user={user}
