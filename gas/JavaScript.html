@@ -1,0 +1,309 @@
+<script>
+  var state = {
+    token: null,
+    user: null,
+    settings: {},
+    activePage: 'dashboard',
+    activeStudentId: null,
+    chartInstance: null
+  };
+
+  function callApi(action, data) {
+    return new Promise(function (resolve, reject) {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (res && res.ok === false) reject(new Error(res.error || 'Terjadi kesalahan'));
+          else resolve(res);
+        })
+        .withFailureHandler(function (err) {
+          reject(new Error(err.message || String(err)));
+        })
+        .apiDispatch(action, data || {}, state.token || '');
+    });
+  }
+
+  function rp(num) {
+    var n = Math.round(Number(num || 0));
+    var s = Math.abs(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return (n < 0 ? '-Rp ' : 'Rp ') + s;
+  }
+
+  function esc(str) {
+    return String(str || '').replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function toggleSidebar() {
+    document.getElementById('sidebar').classList.toggle('show');
+  }
+
+  function boot() {
+    callApi('auth_status').then(function (res) {
+      state.settings = res.pengaturan || {};
+      if (res.setupRequired) {
+        document.getElementById('setupBox').classList.remove('d-none');
+        document.getElementById('loginForm').classList.add('d-none');
+      }
+    }).catch(function () {});
+
+    document.getElementById('setupForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var pw = document.getElementById('setupPass').value;
+      callApi('auth_setup', { adminPassword: pw }).then(onAuthSuccess).catch(function (err) {
+        alert(err.message);
+      });
+    });
+
+    document.getElementById('loginForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var errBox = document.getElementById('loginError');
+      errBox.classList.add('d-none');
+      callApi('auth_login', {
+        username: document.getElementById('loginUser').value,
+        password: document.getElementById('loginPass').value
+      }).then(onAuthSuccess).catch(function (err) {
+        errBox.textContent = err.message;
+        errBox.classList.remove('d-none');
+      });
+    });
+  }
+
+  function onAuthSuccess(res) {
+    state.token = res.token;
+    state.user = res.user;
+    state.settings = res.pengaturan || {};
+    document.getElementById('authScreen').classList.add('d-none');
+    document.getElementById('appShell').classList.remove('d-none');
+    document.getElementById('schoolNameSidebar').textContent = state.settings.namaSekolah || 'SITAB';
+    document.getElementById('userNameText').textContent = state.user.nama;
+    document.getElementById('userRoleText').textContent = state.user.role;
+    buildSidebar();
+    navigate('dashboard');
+  }
+
+  function doLogout() {
+    callApi('auth_logout').finally(function () {
+      state.token = null;
+      state.user = null;
+      document.getElementById('appShell').classList.add('d-none');
+      document.getElementById('authScreen').classList.remove('d-none');
+      document.getElementById('loginForm').reset();
+    });
+  }
+
+  function buildSidebar() {
+    var role = state.user.role;
+    var items = [{ id: 'dashboard', label: 'Dashboard', icon: 'bi-grid' }];
+    if (role === 'ADMIN' || role === 'BENDAHARA') {
+      items.push({ id: 'deposit', label: 'Setoran Tabungan', icon: 'bi-plus-circle' });
+      items.push({ id: 'transactions', label: 'Riwayat Transaksi', icon: 'bi-clock-history' });
+      items.push({ id: 'withdrawals', label: 'Penarikan', icon: 'bi-arrow-up-right-circle' });
+      items.push({ id: 'reports', label: 'Laporan Keuangan', icon: 'bi-file-earmark-bar-graph' });
+      items.push({ id: 'students', label: 'Data Siswa', icon: 'bi-people' });
+    } else {
+      items.push({ id: 'transactions', label: 'Riwayat Tabungan', icon: 'bi-clock-history' });
+      items.push({ id: 'withdrawals', label: 'Ajukan Penarikan', icon: 'bi-arrow-up-right-circle' });
+    }
+    if (role === 'ADMIN') {
+      items.push({ id: 'audit', label: 'Audit Log & Sistem', icon: 'bi-shield-check' });
+    }
+
+    var nav = document.getElementById('sidebarNav');
+    nav.innerHTML = items.map(function (it) {
+      return '<a href="#" class="nav-link d-flex align-items-center gap-2" data-page="' + it.id + '" onclick="navigate(\'' + it.id + '\');return false;">' +
+        '<i class="bi ' + it.icon + '"></i><span>' + it.label + '</span></a>';
+    }).join('');
+  }
+
+  function navigate(page) {
+    state.activePage = page;
+    document.querySelectorAll('#sidebarNav .nav-link').forEach(function (el) {
+      el.classList.toggle('active', el.dataset.page === page);
+    });
+    document.getElementById('sidebar').classList.remove('show');
+    var content = document.getElementById('pageContent');
+    content.innerHTML = '<div class="text-muted small py-4">Memuat data...</div>';
+
+    if (page === 'dashboard') renderDashboard();
+    else if (page === 'deposit') renderDeposit();
+    else if (page === 'transactions') renderTransactions();
+    else if (page === 'withdrawals') renderWithdrawals();
+    else if (page === 'reports') renderReports();
+    else if (page === 'students') renderStudents();
+    else if (page === 'audit') renderAudit();
+  }
+
+  function renderDashboard() {
+    document.getElementById('pageTitle').textContent = 'Dashboard';
+    callApi('dashboard_get', { studentId: state.activeStudentId }).then(function (d) {
+      var el = document.getElementById('pageContent');
+      if (d.role === 'SISWA') {
+        var opts = (d.linkedStudents || []).map(function (s) {
+          return '<option value="' + esc(s.ID_SISWA) + '" ' + (s.ID_SISWA === d.activeStudentId ? 'selected' : '') + '>' + esc(s.NAMA_LENGKAP) + ' (' + esc(s.NIS) + ')</option>';
+        }).join('');
+        el.innerHTML =
+          (d.linkedStudents.length > 1 ? '<div class="mb-3"><label class="small fw-semibold me-2">Pilih Anak:</label><select class="form-select d-inline-block w-auto" onchange="state.activeStudentId=this.value;renderDashboard()">' + opts + '</select></div>' : '') +
+          '<div class="row g-3 mb-4">' +
+          '<div class="col-md-4"><div class="stat-card"><div class="stat-label">Saldo Tabungan Wajib</div><div class="stat-val text-primary tabular">' + rp(d.saldo.saldoWajib) + '</div></div></div>' +
+          '<div class="col-md-4"><div class="stat-card"><div class="stat-label">Saldo Tabungan Reguler</div><div class="stat-val text-success tabular">' + rp(d.saldo.saldoReguler) + '</div></div></div>' +
+          '<div class="col-md-4"><div class="stat-card"><div class="stat-label">Total Saldo</div><div class="stat-val tabular">' + rp(d.saldo.totalSaldo) + '</div></div></div>' +
+          '</div>' +
+          '<div class="stat-card"><h6 class="fw-bold mb-3">Riwayat Transaksi Terakhir</h6>' + buildTxTable(d.recentTx || []) + '</div>';
+        return;
+      }
+
+      var st = d.stats;
+      el.innerHTML =
+        '<div class="row g-3 mb-4">' +
+        '<div class="col-6 col-lg-3"><div class="stat-card"><div class="stat-label">Total Siswa</div><div class="stat-val tabular">' + st.totalSiswa + '</div></div></div>' +
+        '<div class="col-6 col-lg-3"><div class="stat-card"><div class="stat-label">Saldo Wajib</div><div class="stat-val text-primary tabular">' + rp(st.totalSaldoWajib) + '</div></div></div>' +
+        '<div class="col-6 col-lg-3"><div class="stat-card"><div class="stat-label">Saldo Reguler</div><div class="stat-val text-success tabular">' + rp(st.totalSaldoReguler) + '</div></div></div>' +
+        '<div class="col-6 col-lg-3"><div class="stat-card"><div class="stat-label">Total Saldo</div><div class="stat-val tabular">' + rp(st.totalSaldoKeseluruhan) + '</div></div></div>' +
+        '<div class="col-6 col-lg-4"><div class="stat-card"><div class="stat-label">Setoran Hari Ini</div><div class="stat-val text-success tabular">' + rp(st.totalSetoranHariIni) + '</div></div></div>' +
+        '<div class="col-6 col-lg-4"><div class="stat-card"><div class="stat-label">Penarikan Hari Ini</div><div class="stat-val text-danger tabular">' + rp(st.totalPenarikanHariIni) + '</div></div></div>' +
+        '<div class="col-12 col-lg-4"><div class="stat-card"><div class="stat-label">Menunggu Persetujuan</div><div class="stat-val text-warning tabular">' + st.pendingPenarikan + '</div></div></div>' +
+        '</div>' +
+        '<div class="stat-card"><h6 class="fw-bold mb-3">Transaksi Terbaru</h6>' + buildTxTable(d.recentTx || []) + '</div>';
+    });
+  }
+
+  function buildTxTable(items) {
+    if (!items.length) return '<div class="text-muted small">Belum ada transaksi.</div>';
+    return '<div class="table-responsive"><table class="table table-sm align-middle mb-0">' +
+      '<thead><tr><th>No. Bukti</th><th>Tanggal</th><th>Siswa</th><th>Tabungan</th><th>Jenis</th><th class="text-end">Nominal</th><th></th></tr></thead><tbody>' +
+      items.map(function (t) {
+        return '<tr><td class="tabular small">' + esc(t.NO_TRANSAKSI) + '</td><td class="small">' + esc(t.TANGGAL_KEY) + '</td><td>' + esc(t.NAMA_SISWA) + '</td><td class="small">' + esc(t.JENIS_TABUNGAN) + '</td><td class="small">' + esc(t.JENIS_TRANSAKSI) + '</td><td class="text-end tabular fw-semibold">' + rp(t.NOMINAL) + '</td><td class="text-end"><button class="btn btn-sm btn-outline-primary" onclick="openReceipt(\'' + esc(t.NO_TRANSAKSI) + '\')">Struk</button></td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
+  function renderDeposit() {
+    document.getElementById('pageTitle').textContent = 'Setoran Tabungan';
+    callApi('students_list', {}).then(function (res) {
+      var opts = (res.students || []).map(function (s) {
+        return '<option value="' + esc(s.ID_SISWA) + '">' + esc(s.NAMA_LENGKAP) + ' — ' + esc(s.NIS) + ' (' + esc(s.NAMA_KELAS) + ')</option>';
+      }).join('');
+      document.getElementById('pageContent').innerHTML =
+        '<div class="stat-card" style="max-width:600px"><h6 class="fw-bold mb-3">Catat Setoran Siswa</h6>' +
+        '<form id="depForm">' +
+        '<div class="mb-3"><label class="form-label small fw-semibold">Jenis Tabungan</label><select id="depJenis" class="form-select"><option value="WAJIB">Tabungan Wajib</option><option value="REGULER">Tabungan Reguler</option></select></div>' +
+        '<div class="mb-3"><label class="form-label small fw-semibold">Pilih Siswa</label><select id="depSiswa" class="form-select" required>' + opts + '</select></div>' +
+        '<div class="mb-3"><label class="form-label small fw-semibold">Nominal (Rp)</label><input type="number" id="depNominal" class="form-control" min="1000" required></div>' +
+        '<div class="mb-3"><label class="form-label small fw-semibold">Keterangan</label><input type="text" id="depKet" class="form-control"></div>' +
+        '<button class="btn btn-primary" type="submit">Simpan Transaksi</button></form></div>';
+
+      document.getElementById('depForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var btn = e.target.querySelector('button');
+        btn.disabled = true;
+        callApi('deposit_create', {
+          idSiswa: document.getElementById('depSiswa').value,
+          jenisTabungan: document.getElementById('depJenis').value,
+          nominal: Number(document.getElementById('depNominal').value),
+          keterangan: document.getElementById('depKet').value,
+          clientRequestId: 'REQ-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)
+        }).then(function (r) {
+          openReceipt(r.transaksi.NO_TRANSAKSI);
+          e.target.reset();
+        }).catch(function (err) { alert(err.message); })
+          .finally(function () { btn.disabled = false; });
+      });
+    });
+  }
+
+  function renderTransactions() {
+    document.getElementById('pageTitle').textContent = 'Riwayat Transaksi';
+    callApi('transactions_list', {}).then(function (res) {
+      document.getElementById('pageContent').innerHTML = '<div class="stat-card">' + buildTxTable(res.items || []) + '</div>';
+    });
+  }
+
+  function renderWithdrawals() {
+    document.getElementById('pageTitle').textContent = 'Penarikan Tabungan';
+    callApi('withdrawals_list', {}).then(function (res) {
+      var rows = (res.withdrawals || []).map(function (w) {
+        var actions = '';
+        if (state.user.role === 'ADMIN' && w.STATUS === 'MENUNGGU_PERSETUJUAN') {
+          actions = '<button class="btn btn-sm btn-success me-1" onclick="approveWdr(\'' + esc(w.ID_PENARIKAN) + '\')">Setujui</button>' +
+                    '<button class="btn btn-sm btn-danger" onclick="rejectWdr(\'' + esc(w.ID_PENARIKAN) + '\')">Tolak</button>';
+        } else if (w.NO_TRANSAKSI) {
+          actions = '<button class="btn btn-sm btn-outline-primary" onclick="openReceipt(\'' + esc(w.NO_TRANSAKSI) + '\')">Struk</button>';
+        }
+        return '<tr><td class="tabular small">' + esc(w.NO_PENGAJUAN) + '</td><td>' + esc(w.NAMA_SISWA) + '</td><td>' + esc(w.JENIS_TABUNGAN) + '</td><td class="text-end tabular">' + rp(w.NOMINAL) + '</td><td class="small">' + esc(w.STATUS) + '</td><td class="text-end">' + actions + '</td></tr>';
+      }).join('');
+      document.getElementById('pageContent').innerHTML = '<div class="stat-card"><div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>No. Pengajuan</th><th>Siswa</th><th>Tabungan</th><th class="text-end">Nominal</th><th>Status</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+    });
+  }
+
+  function approveWdr(id) {
+    callApi('withdrawal_approve', { idPenarikan: id, catatanAdmin: 'Disetujui Admin' }).then(renderWithdrawals).catch(function (e) { alert(e.message); });
+  }
+  function rejectWdr(id) {
+    var note = prompt('Masukkan alasan penolakan:');
+    if (!note) return;
+    callApi('withdrawal_reject', { idPenarikan: id, catatanAdmin: note }).then(renderWithdrawals).catch(function (e) { alert(e.message); });
+  }
+
+  function renderReports() {
+    document.getElementById('pageTitle').textContent = 'Laporan Keuangan';
+    callApi('report_generate', { tipe: 'HARIAN' }).then(function (rep) {
+      document.getElementById('pageContent').innerHTML =
+        '<div class="row g-3 mb-3">' +
+        '<div class="col-md-4"><div class="stat-card"><div class="stat-label">Setoran Wajib</div><div class="stat-val text-primary tabular">' + rp(rep.rekapWajib.totalSetoran) + '</div></div></div>' +
+        '<div class="col-md-4"><div class="stat-card"><div class="stat-label">Setoran Reguler</div><div class="stat-val text-success tabular">' + rp(rep.rekapReguler.totalSetoran) + '</div></div></div>' +
+        '<div class="col-md-4"><div class="stat-card"><div class="stat-label">Saldo Akhir Kumulatif</div><div class="stat-val tabular">' + rp(rep.rekapKeseluruhan.saldoAkhirKumulatifTotal) + '</div></div></div>' +
+        '</div>' +
+        '<div class="stat-card">' + buildTxTable(rep.transaksi || []) + '</div>';
+    });
+  }
+
+  function renderStudents() {
+    document.getElementById('pageTitle').textContent = 'Data Siswa';
+    callApi('students_list', {}).then(function (res) {
+      var rows = (res.students || []).map(function (s) {
+        return '<tr><td class="tabular">' + esc(s.NIS) + '</td><td>' + esc(s.NAMA_LENGKAP) + '</td><td>' + esc(s.NAMA_KELAS) + '</td><td class="text-end tabular">' + rp(s.SALDO_WAJIB) + '</td><td class="text-end tabular">' + rp(s.SALDO_REGULER) + '</td><td class="text-end tabular fw-bold">' + rp(s.TOTAL_SALDO) + '</td></tr>';
+      }).join('');
+      document.getElementById('pageContent').innerHTML = '<div class="stat-card"><div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>NIS</th><th>Nama</th><th>Kelas</th><th class="text-end">Wajib</th><th class="text-end">Reguler</th><th class="text-end">Total</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+    });
+  }
+
+  function renderAudit() {
+    document.getElementById('pageTitle').textContent = 'Audit Log & Sistem';
+    callApi('audit_list', {}).then(function (res) {
+      var rows = (res.logs || []).map(function (l) {
+        return '<tr><td class="small tabular">' + esc(l.WAKTU) + '</td><td class="small">' + esc(l.USERNAME) + ' (' + esc(l.ROLE) + ')</td><td class="small fw-semibold">' + esc(l.AKSI) + '</td><td class="small">' + esc(l.DETAIL) + '</td></tr>';
+      }).join('');
+      document.getElementById('pageContent').innerHTML =
+        '<div class="mb-3 d-flex gap-2"><button class="btn btn-sm btn-primary" onclick="callApi(\'system_verify_integrity\').then(function(r){alert(\'Integritas \'+r.checked+\' siswa terverifikasi\')})">Verifikasi Saldo</button>' +
+        '<button class="btn btn-sm btn-outline-success" onclick="callApi(\'system_backup\').then(function(r){alert(\'Backup dibuat: \'+r.fileName)})">Backup ke Drive</button></div>' +
+        '<div class="stat-card"><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Waktu</th><th>Pengguna</th><th>Aksi</th><th>Detail</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+    });
+  }
+
+  function openReceipt(noTx) {
+    callApi('receipt_get', { noTransaksi: noTx }).then(function (res) {
+      var t = res.transaksi, s = res.sekolah;
+      document.getElementById('receiptBody').innerHTML =
+        '<div class="receipt-box">' +
+        '<div class="text-center border-bottom pb-2 mb-2"><div class="fw-bold">' + esc(s.namaSekolah) + '</div><div class="small text-muted">' + esc(s.alamatSekolah) + '</div><div class="fw-semibold mt-1">BUKTI TRANSAKSI TABUNGAN</div></div>' +
+        '<div class="receipt-row"><span>No. Transaksi</span><span class="tabular fw-bold">' + esc(t.NO_TRANSAKSI) + '</span></div>' +
+        '<div class="receipt-row"><span>Tanggal</span><span>' + esc(t.TANGGAL_KEY) + '</span></div>' +
+        '<div class="receipt-row"><span>Siswa</span><span>' + esc(t.NAMA_SISWA) + '</span></div>' +
+        '<div class="receipt-row"><span>NIS / Kelas</span><span>' + esc(t.NIS) + ' / ' + esc(t.KELAS) + '</span></div>' +
+        '<div class="receipt-row"><span>Jenis</span><span>' + esc(t.JENIS_TRANSAKSI) + ' · ' + esc(t.JENIS_TABUNGAN) + '</span></div>' +
+        '<div class="receipt-row"><span>Nominal</span><span class="tabular fw-bold">' + rp(t.NOMINAL) + '</span></div>' +
+        '<div class="receipt-row"><span>Saldo Sebelum</span><span class="tabular">' + rp(t.SALDO_SEBELUM) + '</span></div>' +
+        '<div class="receipt-row"><span>Saldo Sesudah</span><span class="tabular fw-bold">' + rp(t.SALDO_SESUDAH) + '</span></div>' +
+        '<div class="receipt-row"><span>Petugas</span><span>' + esc(t.NAMA_PETUGAS) + '</span></div>' +
+        '<div class="text-center small text-muted mt-3 fst-italic">' + esc(s.footerStruk) + '</div></div>';
+      document.getElementById('btnSaveReceiptDrive').onclick = function () {
+        callApi('receipt_save_pdf', { noTransaksi: noTx }).then(function (r) {
+          alert('PDF berhasil disimpan ke Google Drive: ' + r.fileName);
+        }).catch(function (e) { alert(e.message); });
+      };
+      new bootstrap.Modal(document.getElementById('receiptModal')).show();
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', boot);
+</script>

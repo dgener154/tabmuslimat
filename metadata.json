@@ -1,0 +1,8 @@
+{
+  "name": "Remix SITAB - Sistem Informasi Tabungan Siswa",
+  "description": "Aplikasi web pengelolaan tabungan siswa wajib dan reguler untuk sekolah dan madrasah dengan persetujuan penarikan, struk cetak/PDF, laporan keuangan lengkap, audit log, dan paket Google Apps Script siap pasang.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
